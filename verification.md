@@ -1,0 +1,5 @@
+For the future executor, include only obligations that fit this task.
+
+- State the expected behavior and its source. Identify a plausible wrong result that could pass existing tests. Include a reachable counterexample and a working control at the actual consumer. For authorized fixes reproduce the failure when feasible and recheck the final revision.
+- For each material invariant or transition that can be modeled faithfully, and each mandated proof, spell out the law and require local GDP-wired via the trusted project verifier through Fabric. Check assumptions and reachability, require a proven and kernel-checked result, reject a deliberately wrong alternative and replay the case against the implementation. A model proof alone does not establish implementation behavior.
+- Keep required claims on HOLD if evidence is missing, stale or inconclusive. Report actual verifier runs and observed CPU, GPU or unknown counts when applicable. For qualitative goals, use direct observations instead. Never imply any checks have already run.
