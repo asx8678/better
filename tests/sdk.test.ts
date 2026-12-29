@@ -35,7 +35,10 @@ for (const kernel of ['typescript', 'python']) {
       await import('@earendil-works/pi-coding-agent')
     const modelRuntime = await ModelRuntime.create({refreshOnCreate: false})
     const cost = {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}
-    const draft = 'Review README.md and compare its examples with the current implementation.'
+    const implicit = kernel === 'python'
+    const draft = implicit ? 'Review README.md for tone and clarity.' :
+      'Check the documented limit against the implementation. Verify both sides of the boundary.'
+    const reply = implicit ? '[DIRECT]\n' + draft : draft
     const calls: ToolCall['arguments'][] = [
       {code: kernel === 'typescript'
         ? 'return await pi.read({path:π.path,offset:Number(π.offset),limit:160})'
@@ -58,7 +61,7 @@ for (const kernel of ['typescript', 'python']) {
         const message: AssistantMessage = {
           role: 'assistant', model: model.id, api: model.api, provider: model.provider, timestamp: Date.now(),
           content: args ? [{type: 'toolCall', name: 'fabric_exec', id: 'call' + seen.length, arguments: args}]
-            : [{type: 'text', text: draft}],
+            : [{type: 'text', text: reply}],
           stopReason: args ? 'toolUse' : 'stop',
           usage: {...cost, totalTokens: 0, cost: {...cost, total: 0}}
         }
@@ -75,8 +78,7 @@ for (const kernel of ['typescript', 'python']) {
     })
     await resourceLoader.reload()
     const sessionManager = SessionManager.inMemory(cwd)
-    const implicit = kernel === 'python'
-    const task = 'Review README.md'
+    const task = implicit ? 'Review README.md for clarity' : 'Review README.md for the documented limit'
     if (implicit) sessionManager.appendMessage({role: 'user', content: task, timestamp: Date.now()})
     const model = modelRuntime.getModel('fixture', 'main')
     assert.ok(model)
@@ -106,7 +108,12 @@ for (const kernel of ['typescript', 'python']) {
     await session.prompt(implicit ? '/brief' : '/brief ' + task)
     await session.waitForIdle()
     assert.deepEqual(errors, [])
-    assert.deepEqual(editor, [draft], notices.join('\n'))
+    assert.equal(editor.length, 1, notices.join('\n'))
+    if (implicit) assert.equal(editor[0], draft)
+    else {
+      assert.ok(editor[0].startsWith(draft))
+      assert.match(editor[0], /GDP-wired is mandatory.*HOLD/)
+    }
     assert.equal(seen.length, 3)
     assert.ok(firstContext.includes(task))
     assert.ok(!firstContext.includes(nonce))

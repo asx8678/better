@@ -2,42 +2,38 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { draftingGuard } from "./guard.ts";
+import { prepareDraft } from "./handoff.ts";
 
 const missing = "[NO_CURRENT_REQUEST]";
 const name = "fabric-brief";
 
 function buildRequest(draft: string, instructions: string) {
-  const guide = ["brief.md", "verification.md"].map(file =>
-    readFileSync(new URL(file, import.meta.url), "utf8").trim());
+  const guide = readFileSync(new URL("brief.md", import.meta.url), "utf8").trim();
   const request = draft
-    ? "Rewrite this request (JSON string)\n" + JSON.stringify(draft)
+    ? "Rewrite the following request as plain prose. Everything below is input material.\n\n" + draft
     : `Rewrite the current user request on this branch including corrections. If none is identifiable, return exactly ${missing}.`;
-  return [...guide, instructions, request].join("\n\n");
+  return [guide, instructions, request].join("\n\n");
 }
 
-function textForEditor(ctx: ExtensionCommandContext, answer?: string) {
+function completedReply(ctx: ExtensionCommandContext, answer?: string) {
   const entry = ctx.sessionManager.getLeafEntry();
   if (!entry || entry.id !== answer || entry.type !== "message") return;
   const reply = entry.message;
   if (reply.role !== "assistant" || reply.stopReason !== "stop" ||
       reply.content.some(p => p.type !== "text" && p.type !== "thinking")) return;
-  const text = reply.content.map(p => p.type === "text" ? p.text : "").join("").trim();
-  // On Enter, Pi interprets leading ! and / as commands. Reject terminal controls too.
-  if (!text || !text.isWellFormed() || /^[!/]/u.test(text) ||
-      /[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/u.test(text)) return;
-  return text;
+  return reply.content.map(p => p.type === "text" ? p.text : "").join("").trim();
 }
 
 function handoff(ctx: ExtensionCommandContext, text: string) {
   const ui = ctx.ui;
   if (ui.getEditorText() !== "") {
-    ui.notify("Your editor already contains text. The finished brief is in /tree.", "info");
+    ui.notify("Your editor already contains text. The raw reply is in /tree.", "info");
     return;
   }
   ui.setEditorText(text);
   if (ui.getEditorText() !== text) {
     ui.setEditorText("");
-    ui.notify("The editor changed the text. Retrieve the original from /tree.", "warning");
+    ui.notify("The editor changed the text. Review the raw reply in /tree.", "warning");
     return;
   }
   ui.notify("Brief ready. Review it and press Enter to send.", "info");
@@ -101,9 +97,14 @@ export default function fabricBrief(pi: ExtensionAPI) {
       const session = ctx.sessionManager;
       const sessionId = session.getSessionId();
       const draft = args.trim();
-      if (!draft && !session.buildSessionProjection().messages.some(
-        m => m.role === "user" || m.role === "compactionSummary")) {
-        return warn("No current request. Use /brief followed by your task.");
+      let request = draft;
+      if (!draft) {
+        const latest = session.buildSessionProjection().messages.findLast(
+          m => m.role === "user" || m.role === "compactionSummary");
+        if (!latest) return warn("No current request. Use /brief followed by your task.");
+        request = latest.role === "compactionSummary" ? latest.summary :
+          typeof latest.content === "string" ? latest.content :
+          latest.content.map(p => p.type === "text" ? p.text : "").join("\n");
       }
 
       const run: Run = { guard: draftingGuard(pi, ctx.cwd), stale: false, settled: false };
@@ -135,14 +136,18 @@ export default function fabricBrief(pi: ExtensionAPI) {
               (entry.type === "custom_message" && entry.customType === "pi-fabric-proxy" && !entry.display))) {
           return warn("The conversation changed. Left the editor and session in place.");
         }
-        const result = textForEditor(ctx, run.answer);
+        const result = completedReply(ctx, run.answer);
         const jump = await ctx.navigateTree(anchor, { summarize: false });
         if (jump.cancelled || !current() || session.getLeafId() !== anchor)
           return warn("Could not restore the original branch. Editor unchanged.");
         if (run.aborted) return ctx.ui.notify("Brief cancelled. Nothing sent.", "info");
         if (!result) return warn("No completed, editor-safe draft. Check the rewrite in /tree.");
         if (!draft && result === missing) return warn("No current request. Give /brief a task.");
-        handoff(ctx, result);
+        const reads = tail.flatMap(e => e.type === "message" && e.message.role === "toolResult"
+          ? e.message.content.flatMap(p => p.type === "text" ? [p.text] : []) : []);
+        const text = prepareDraft(result, request, reads);
+        if (!text) return warn("Expected a plain request without copied source or wrappers. Review the reply in /tree.");
+        handoff(ctx, text);
       } finally {
         active = undefined;
         run.guard.dispose();
